@@ -27,7 +27,7 @@ def get_user_session(user_id: str = Depends(current_user_id)):
         def _apply_rls(session, transaction, connection):
             connection.execute(text("set local role authenticated"))
             connection.execute(
-                text("select set_config('request.jwt.claims', :claim, true)"),
+                text("select set_config('request.jwt.claims', :claims, true)"),
                 {"claims": claims},
             )
 
