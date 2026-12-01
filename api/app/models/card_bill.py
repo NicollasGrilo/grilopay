@@ -19,4 +19,4 @@ class CardBill(Base, table=True):
     due_date: date
     status: BillStatus = Field(default=BillStatus.open, sa_type=String(10))
     paid_amount: Decimal | None = Field(default=None, max_digits=12, decimal_places=2)
-    paid_at: datetime | None = Field(default=None, sa_column=DateTime(timezone=True))
+    paid_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True), nullable=True)

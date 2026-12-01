@@ -13,5 +13,5 @@ class Category(Base, table=True):
 
     name: str = Field(max_length=60)
     kind: Kind = Field(sa_type=String(10))
-    budget_group: BudgetGroup = Field(default=None, sa_type=String(12))
+    budget_group: BudgetGroup | None = Field(default=None, sa_type=String(12), nullable=True)
     monthly_limit: Decimal | None = Field(default=None, max_digits=12, decimal_places=2)
