@@ -2,16 +2,17 @@ from fastapi import Depends, FastAPI
 from sqlalchemy import text
 from sqlmodel import Session
 
-from app.core.db import get_session, get_user_session
-from app.core.security import current_user_id
+from app.core.db import get_session
+from app.routers import accounts, categories, me
 
 app = FastAPI(title="Finanças API")
 
-@app.get("/health")
+app.include_router(me.router)
+app.include_router(accounts.router)
+app.include_router(categories.router)
+
+
+@app.get("/health", tags=["Infra"])
 def health(db: Session = Depends(get_session)):
     db.exec(text("select 1"))
     return {"ok": True, "db": "up"}
-
-@app.get("/me")
-def me(user_id: str = Depends(current_user_id)):
-    return {"user_id": user_id}
