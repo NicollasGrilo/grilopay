@@ -1,10 +1,12 @@
 from fastapi import APIRouter
+from pydantic import BaseModel
 from sqlmodel import select
 
 from app.core.deps import DB, UserId
 from app.models import Category, UserSettings
 from app.models.enums import BudgetGroup as G
 from app.models.enums import Kind as K
+from app.models.enums import BudgetBasis
 
 router = APIRouter(prefix="/me", tags=["Usuário"])
 
@@ -21,6 +23,10 @@ DEFAULT_CATEGORIES = [
     ("Reserva de emergência", K.saving, G.future),
     ("Investimentos", K.saving, G.future),
 ]
+
+
+class SettingsUpdate(BaseModel):
+    budget_basis: BudgetBasis
 
 
 @router.get("")
@@ -49,3 +55,28 @@ def bootstrap(db: DB, user_id: UserId):
 
     db.commit()
     return {"categories_created": created}
+
+
+def _get_settings(db, user_id) -> UserSettings:
+    settings = db.get(UserSettings, user_id)
+    if settings is None:
+        settings = UserSettings(user_id=user_id)
+        db.add(settings)
+        db.commit()
+        db.refresh(settings)
+    return settings
+
+
+@router.get("/settings")
+def get_settings(db: DB, user_id: UserId):
+    return _get_settings(db, user_id)
+
+
+@router.patch("/settings")
+def update_settings(data: SettingsUpdate, db: DB, user_id: UserId):
+    settings = _get_settings(db, user_id)
+    settings.budget_basis = data.budget_basis.value
+    db.add(settings)
+    db.commit()
+    db.refresh(settings)
+    return settings
