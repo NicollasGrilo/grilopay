@@ -6,6 +6,7 @@ from decimal import Decimal
 from sqlalchemy import and_, func
 from sqlmodel import Session, select
 
+from api.app.models import goal
 from app.models import Account, Category, Goal, MonthlyBudget, Transaction, UserSettings
 from app.models.enums import AccountType, BudgetBasis
 from app.services.dates import add_months, today_br
@@ -25,7 +26,7 @@ def month_progress(month: date, today: date) -> tuple[int, Decimal]:
 
 
 def _pct(part: Decimal, whole: Decimal | None) -> Decimal | None:
-    if not whole:
+    if whole is None or whole <= 0:
         return None
     return (part / whole * 100).quantize(Decimal("0.1"))
 
@@ -111,9 +112,18 @@ def build_summary(db: Session, user_id: uuid.UUID, month: date) -> dict:
     months_left_in_year = 12 - month.month + 1
     remaining_goal = max(reserved - saved_year, Decimal(0)) if reserved is not None else None
 
+    warnings = []
+    if goal is None:
+        warnings.append("no_goal")
+    elif default_cap is not None and default_cap <= 0:
+        warnings.append("income_below_goal")
+    if free is not None and free < 0:
+        warnings.append("over_budget")
+
     return {
         "month": month.strftime("%Y-%m"),
         "basis": basis,
+        "warnings": warnings,
         "budget": {
             "cap": cap,
             "cap_is_custom": override is not None,
