@@ -3,13 +3,14 @@ from sqlalchemy import text
 from sqlmodel import Session
 
 from app.core.db import get_session
-from app.routers import accounts, categories, me
+from app.routers import accounts, categories, me, transactions
 
 app = FastAPI(title="Finanças API")
 
 app.include_router(me.router)
 app.include_router(accounts.router)
 app.include_router(categories.router)
+app.include_router(transactions.router)
 
 
 @app.get("/health", tags=["Infra"])
