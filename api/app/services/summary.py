@@ -6,7 +6,6 @@ from decimal import Decimal
 from sqlalchemy import and_, func
 from sqlmodel import Session, select
 
-from api.app.models import goal
 from app.models import Account, Category, Goal, MonthlyBudget, Transaction, UserSettings
 from app.models.enums import AccountType, BudgetBasis
 from app.services.dates import add_months, today_br
