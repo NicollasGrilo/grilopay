@@ -13,11 +13,11 @@ class Transaction(Base, table=True):
     __tablename__ = "transactions"
     __table_args__ = (
         CheckConstraint("amount > 0", name="ck_transactions_amount_positive"),
-        Index("ix_transactions_user_occurred", "user_id", "ocurred_on"),
+        Index("ix_transactions_user_occurred", "user_id", "occurred_on"),
         Index("ix_transactions_user_bill", "user_id", "bill_month"),
     )
 
-    ocurred_on: date
+    occurred_on: date
     bill_month: date
     description: str = Field(max_length=120)
     merchant: str | None = Field(default=None, max_length=120)
