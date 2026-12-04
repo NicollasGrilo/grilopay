@@ -4,6 +4,7 @@ class Settings(BaseSettings):
     database_url: str
     database_url_direct: str = ""
     supabase_url: str
+    cron_secret: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
