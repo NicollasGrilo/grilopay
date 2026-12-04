@@ -1,9 +1,10 @@
 import argparse
 import json
+import re
 import sys
 import uuid
 from collections import Counter
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 import openpyxl
@@ -15,9 +16,10 @@ from app.core.config import settings
 from app.models import Account, Category, Transaction
 from app.models.enums import AccountType, Source, Status
 from app.services.billing import bill_month_for
+from app.services.dates import clamp_day
 
-CATEGORY_MAP = {"Alimentação": "Mercado"}
 CARD_PAYMENT_METHODS = {"Cartão de Crédito"}
+INSTALLMENT_RE = re.compile(r"(\d+)\s*/\s*(\d+)")
 
 
 def read_rows(ws):
@@ -29,7 +31,7 @@ def read_rows(ws):
         yield line, row
 
 
-def to_date(value):
+def to_date(value) -> date:
     return value.date() if isinstance(value, datetime) else value
 
 
@@ -44,7 +46,7 @@ def main():
     parser.add_argument("--card-id", required=True)
     parser.add_argument("--checking-id", required=True)
     parser.add_argument("--commit", action="store_true", help="grava de verdade")
-    parser.add_argument("--replace", action="store_true", help="apaga importação anterior")
+    parser.add_argument("--replace", action="store_true", help="apaga a importação anterior antes")
     args = parser.parse_args()
 
     user_id = uuid.UUID(args.user_id)
@@ -53,9 +55,10 @@ def main():
 
     with Session(engine) as db:
         db.exec(text("set local role authenticated"))
-        db.execute(
-            text("select set_config('request.jwt.claims', :c, true)"),
-            {"c": json.dumps({"sub": args.user_id, "role": "authenticated"})},
+        db.exec(
+            text("select set_config('request.jwt.claims', :c, true)").bindparams(
+                c=json.dumps({"sub": args.user_id, "role": "authenticated"})
+            )
         )
 
         categories = {(c.name, c.kind): c.id for c in db.exec(select(Category)).all()}
@@ -75,6 +78,7 @@ def main():
             db.exec(delete(Transaction).where(Transaction.source == Source.import_.value))
 
         items, problems, totals = [], [], Counter()
+        groups: dict[str, uuid.UUID] = {}
 
         # ── Receitas ──────────────────────────────────────────────
         for line, row in read_rows(wb["Receitas"]):
@@ -85,51 +89,57 @@ def main():
             amount = to_money(row["Valor"])
             items.append(Transaction(
                 user_id=user_id, occurred_on=occurred, bill_month=bill_month_for(occurred, checking),
-                description=row["Descrição"] or row["Categoria"], amount=amount,
-                kind="income",
+                description=row["Descrição"], amount=amount, kind="income",
                 status=(Status.planned if row["Status"] == "A Receber" else Status.confirmed).value,
                 source=Source.import_.value, category_id=category_id, account_id=checking.id,
             ))
-            totals["income"] += amount
+            totals[f"income {occurred.year}"] += amount
 
         # ── Despesas ──────────────────────────────────────────────
         for line, row in read_rows(wb["Despesas"]):
-            name = CATEGORY_MAP.get(row["Categoria"], row["Categoria"])
-            category_id = categories.get((name, "expense"))
+            category_id = categories.get((row["Categoria"], "expense"))
             if not category_id:
                 problems.append(f"Despesas L{line}: categoria '{row['Categoria']}' não existe no app")
 
-            is_card = row["Forma Pagamento"] in CARD_PAYMENT_METHODS
+            is_card = str(row["Forma Pagamento"]).strip() in CARD_PAYMENT_METHODS
             account = card if is_card else checking
-            occurred = to_date(row["Data"])
-            bill_month = bill_month_for(occurred, account)
+            purchase = to_date(row["Data"])
+            year, month = int(row["Ano"]), int(row["Mês"])
+            occurred = date(year, month, clamp_day(year, month, purchase.day))
 
-            sheet_bill = row.get("Fatura Mês")
-            if is_card and sheet_bill and int(sheet_bill) != bill_month.month:
-                problems.append(
-                    f"Despesas L{line}: planilha diz fatura {int(sheet_bill)}, "
-                    f"app calculou {bill_month:%m/%Y} (compra em {occurred:%d/%m/%Y})"
-                )
+            bill_month = bill_month_for(occurred, account)
+            if is_card and row.get("Fatura Mês"):
+                fm = int(row["Fatura Mês"])
+                bill_month = date(year if fm >= month else year + 1, fm, 1)
+
+            number = total = group_id = None
+            match = INSTALLMENT_RE.search(str(row.get("Parcela") or ""))
+            if match and row.get("Grupo"):
+                number, total = int(match.group(1)), int(match.group(2))
+                group_id = groups.setdefault(row["Grupo"], uuid.uuid4())
 
             amount = to_money(row["Valor"])
             items.append(Transaction(
                 user_id=user_id, occurred_on=occurred, bill_month=bill_month,
-                description=row["Descrição"] or name, amount=amount, kind="expense",
+                description=str(row["Descrição"]), amount=amount, kind="expense",
                 status=(Status.confirmed if is_card or row["Status"] == "Pago" else Status.planned).value,
                 source=Source.import_.value, category_id=category_id, account_id=account.id,
+                installment_group_id=group_id, installment_number=number, installment_total=total,
             ))
-            totals["expense"] += amount
+            totals[f"expense {year}"] += amount
 
         # ── Relatório ─────────────────────────────────────────────
-        print(f"Lançamentos: {len(items)}")
-        print(f"Receitas:  R$ {totals['income']:>12,.2f}")
-        print(f"Despesas:  R$ {totals['expense']:>12,.2f}")
+        print(f"Lançamentos: {len(items)}   Parcelamentos: {len(groups)}")
+        for key in sorted(totals):
+            print(f"  {key:<14} R$ {totals[key]:>12,.2f}")
         if problems:
             print(f"\n⚠️  {len(problems)} aviso(s):")
             for p in problems:
                 print("  -", p)
 
         if args.commit:
+            if problems:
+                sys.exit("\nCorrija os avisos antes de gravar.")
             db.add_all(items)
             db.commit()
             print("\n✅ Gravado.")
