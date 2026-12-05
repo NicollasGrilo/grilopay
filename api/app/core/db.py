@@ -14,21 +14,25 @@ engine = create_engine(
     connect_args={"prepare_threshold": None},
 )
 
+
 def get_session():
     with Session(engine) as session:
         yield session
 
 
+def apply_rls(session: Session, user_id: str) -> None:
+    claims = json.dumps({"sub": str(user_id), "role": "authenticated"})
+    
+    @event.listens_for(session, "after_begin")
+    def _apply(session, transaction, connection):
+        connection.execute(text("set local role authenticated"))
+        connection.execute(
+            text("select set_config('request.jwt.claims', :claims, true)"),
+            {"claims": claims},
+        )
+
+
 def get_user_session(user_id: str = Depends(current_user_id)):
-    claims = json.dumps({"sub": user_id, "role": "authenticated"})
-
     with Session(engine) as session:
-        @event.listens_for(session, "after_begin")
-        def _apply_rls(session, transaction, connection):
-            connection.execute(text("set local role authenticated"))
-            connection.execute(
-                text("select set_config('request.jwt.claims', :claims, true)"),
-                {"claims": claims},
-            )
-
+        apply_rls(session, user_id)
         yield session
